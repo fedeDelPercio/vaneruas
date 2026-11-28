@@ -4,6 +4,8 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { ghlSendWhatsAppTemplate, listWhatsAppTemplates, resolveTemplate, templateLogName, templateLogStatus } from "@/lib/providers/ghl-templates";
 import { persistWhatsAppDelivery, sendFixedWhatsApp, templateNameForContent, whatsappTemplatesEnabled, whatsappWindowOpen } from "@/lib/whatsapp-templates";
 import { ghlSendAllowed, ghlSendWhatsApp } from "@/lib/providers/ghl";
+import { effectiveMode } from "@/lib/agent-global-mode";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 
 // ===========================================================================
 // Entrega de mensajes del asistente a WhatsApp (vía GHL) para los flujos que
@@ -74,6 +76,17 @@ export async function deliverAssistantToWhatsApp(opts: {
 
   // Panel (source=test): la entrega la hace Realtime. Modo humano: la IA calla.
   if (!conv || conv.source !== "whatsapp" || conv.mode === "HUMAN") return { status: "skipped" };
+
+  // Apagado general de la IA: también corta esta entrega automática (los
+  // mensajes del intake de comprobantes/títulos salen por acá aunque la
+  // conversación todavía figure en AI). Si no se puede leer, falla cerrado.
+  const globalRead = await getAgentGlobalMode();
+  if (
+    globalRead.readFailed ||
+    effectiveMode({ conversationMode: conv.mode, source: conv.source, globalMode: globalRead.mode }) === "HUMAN"
+  ) {
+    return { status: "skipped" };
+  }
 
   const contactId = conv.external_id;
   if (!contactId || !ghlSendAllowed(contactId)) return { status: "skipped" };

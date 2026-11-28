@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { ghlSendAllowed, ghlSetPauseTag } from "@/lib/providers/ghl";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,23 @@ export async function POST(
   }
   const { mode } = parsed.data;
   const sb = getSupabaseServerClient();
+
+  // Con la IA apagada en general no se puede devolver UNA conversación a
+  // Valentina: el worker la ignoraría igual (el apagado general manda) y el
+  // panel mostraría "Atiende Valentina" sin que conteste. Se enciende desde el
+  // interruptor general.
+  if (mode === "AI") {
+    const global = await getAgentGlobalMode();
+    if (global.readFailed) {
+      return NextResponse.json({ error: "No se pudo verificar si la IA está apagada en general. Probá de nuevo" }, { status: 503 });
+    }
+    if (global.mode === "HUMAN") {
+      return NextResponse.json(
+        { error: "La IA está apagada para todo el cliente (interruptor general). Encendela desde ahí para que Valentina vuelva a responder" },
+        { status: 409 },
+      );
+    }
+  }
 
   if (mode === "HUMAN") {
     const { data: current, error: readErr } = await sb

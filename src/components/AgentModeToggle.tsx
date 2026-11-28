@@ -75,6 +75,9 @@ export function AgentModeToggle({
             `IA activada. ${j.excluded} contacto(s) siguen en atención humana porque están marcados así en GoHighLevel`,
           );
         } else setResult(null);
+      } else {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        setResult(j.error ?? "No se pudo cambiar el estado de la IA. Probá de nuevo");
       }
     } catch {
       // idem

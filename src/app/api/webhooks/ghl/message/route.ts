@@ -2,6 +2,8 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { clientEnv, serverEnv } from "@/lib/env";
+import { modeForNewConversation } from "@/lib/agent-global-mode";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 import { whatsappTemplatesEnabled } from "@/lib/whatsapp-templates";
 import { WHATSAPP_TEMPLATE_BODIES } from "@/lib/whatsapp-template-bodies";
 import { resolveTeamInterventions } from "@/lib/team-interventions";
@@ -139,6 +141,8 @@ export async function POST(req: NextRequest) {
 
     let conversationId = existing?.id ?? null;
     if (!conversationId) {
+      // Nace en HUMAN si la IA está apagada en general (ver webhooks/ghl/inbound).
+      const newMode = modeForNewConversation(await getAgentGlobalMode());
       const { data: created, error: convErr } = await supabase
         .from("conversations")
         .insert({
@@ -146,6 +150,7 @@ export async function POST(req: NextRequest) {
           source: "whatsapp",
           external_id: contactId,
           wa_jid: d.from ?? null,
+          ...(newMode ? { mode: newMode } : {}),
         })
         .select("id")
         .single();

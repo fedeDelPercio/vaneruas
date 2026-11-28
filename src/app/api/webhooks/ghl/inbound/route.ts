@@ -2,6 +2,8 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { serverEnv } from "@/lib/env";
+import { modeForNewConversation } from "@/lib/agent-global-mode";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 import { ghlFetchRecentInbound, downloadUrl } from "@/lib/providers/ghl";
 import { freshAttachmentCaptions, planInbound } from "@/lib/providers/ghl-inbound";
 import { uploadComprobante, isAllowedComprobanteType } from "@/lib/payments/storage";
@@ -93,6 +95,10 @@ export async function POST(req: NextRequest) {
 
   let conversationId = existing?.id ?? null;
   if (!conversationId) {
+    // Una conversación NUEVA nace en HUMAN si la IA está apagada en general
+    // (si no, nacía con el default de la columna, AI, y Valentina contestaba
+    // aunque el equipo hubiera apagado todo: incidente del 27/11).
+    const newMode = modeForNewConversation(await getAgentGlobalMode());
     const { data: created, error: convErr } = await supabase
       .from("conversations")
       .insert({
@@ -100,6 +106,7 @@ export async function POST(req: NextRequest) {
         source: "whatsapp",
         external_id: data.contact_id,
         wa_jid: data.phone ?? null,
+        ...(newMode ? { mode: newMode } : {}),
       })
       .select("id")
       .single();

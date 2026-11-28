@@ -32,6 +32,8 @@ import {
 } from "@/lib/team-interventions";
 import type { HistoryMessage } from "@/lib/agent/types";
 import type { AgentJob } from "@/lib/supabase/types";
+import { effectiveMode } from "@/lib/agent-global-mode";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 
 export const dynamic = "force-dynamic";
 // El worker puede tardar: corre el agente completo. Vercel necesita el límite.
@@ -203,7 +205,21 @@ async function processJob(job: AgentJob): Promise<void> {
     .eq("id", job.conversation_id)
     .maybeSingle();
 
-  if (convState?.mode === "HUMAN") {
+  // Apagado GENERAL de la IA (agent_settings): gana sobre conversations.mode,
+  // así una conversación nacida o vuelta a AI después del apagado tampoco
+  // recibe respuesta. Si no se puede leer el estado, el job falla y se
+  // reintenta (handleJobFailure): nunca se contesta "a ciegas".
+  const globalRead = await getAgentGlobalMode();
+  if (globalRead.readFailed) {
+    throw new Error("No se pudo leer el apagado general de la IA; se reintenta el job");
+  }
+  const modeNow = effectiveMode({
+    conversationMode: convState?.mode,
+    source: convState?.source,
+    globalMode: globalRead.mode,
+  });
+
+  if (convState && modeNow === "HUMAN") {
     // La contacta escribió y la IA está en pausa: si nadie tiene ya algo
     // pendiente en esta conversación, se abre una intervención para que el
     // equipo le conteste (se cierra sola cuando alguien responde). Los
@@ -302,10 +318,24 @@ async function processJob(job: AgentJob): Promise<void> {
   // encima a la persona que acaba de escribir.
   const { data: convNow } = await supabase
     .from("conversations")
-    .select("mode")
+    .select("mode, source")
     .eq("id", job.conversation_id)
     .maybeSingle();
-  if (convNow?.mode === "HUMAN") {
+  // Se relee también el apagado general: pudo apagarse mientras se redactaba.
+  const globalNow = await getAgentGlobalMode();
+  if (globalNow.readFailed) {
+    throw new Error("No se pudo leer el apagado general de la IA antes de enviar; se reintenta el job");
+  }
+  // Si la relectura de la conversación falla (convNow null), se usa lo leído
+  // antes: nunca se envía solo porque una lectura falló.
+  if (
+    (convNow ?? convState) &&
+    effectiveMode({
+      conversationMode: convNow?.mode ?? convState?.mode,
+      source: convNow?.source ?? convState?.source,
+      globalMode: globalNow.mode,
+    }) === "HUMAN"
+  ) {
     await supabase
       .from("agent_jobs")
       .update({
@@ -688,13 +718,31 @@ async function drainWaOutbox(): Promise<void> {
     .limit(20);
   if (!rows || rows.length === 0) return;
 
+  const globalRead = await getAgentGlobalMode();
+
   for (const row of rows) {
     const { data: conv } = await supabase
       .from("conversations")
-      .select("external_id")
+      .select("external_id, mode, source")
       .eq("id", row.conversation_id)
       .maybeSingle();
     const contactId = conv?.external_id ?? null;
+
+    // Una respuesta vieja de la IA que quedó en la cola NO sale si ahora la
+    // conversación está en Humano o la IA está apagada en general (si no se
+    // pudo leer el estado general, se deja para el próximo cron, sin gastar
+    // intento). Se descarta sin reintentos: ya no corresponde mandarla.
+    if (globalRead.readFailed) continue;
+    if (
+      conv &&
+      effectiveMode({ conversationMode: conv.mode, source: conv.source, globalMode: globalRead.mode }) === "HUMAN"
+    ) {
+      await supabase
+        .from("wa_outbox")
+        .update({ attempts: MAX_OUTBOX_ATTEMPTS, error: "descartado: conversación en modo humano / IA apagada" })
+        .eq("id", row.id);
+      continue;
+    }
 
     if (!contactId || !ghlSendAllowed(contactId)) {
       // Sin destino o fuera de allowlist: cuenta el intento para que no se

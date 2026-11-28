@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { serverEnv } from "@/lib/env";
+import { getAgentGlobalMode } from "@/lib/agent-global-mode-server";
 
 export const dynamic = "force-dynamic";
 
@@ -62,9 +63,22 @@ export async function POST(req: NextRequest) {
 
   // Presencia del tag de pausa = la maneja un humano. Match por substring para
   // tolerar que el tag tenga emoji o espacios alrededor (ej. "🙋 humano").
-  const mode = parseTags(parsed.data.tags).some((t) => t.includes(PAUSE_TAG))
+  let mode: "AI" | "HUMAN" = parseTags(parsed.data.tags).some((t) => t.includes(PAUSE_TAG))
     ? "HUMAN"
     : "AI";
+
+  // Con la IA apagada en general, quitar el tag de pausa NO la reactiva: el
+  // apagado general manda. (Sin esto, cualquier evento de tag en GHL que no
+  // traiga el tag de pausa ponía la conversación de vuelta en AI.) Si no se
+  // puede leer el estado general, 503 para que GHL reintente en vez de
+  // reactivar a ciegas.
+  if (mode === "AI") {
+    const global = await getAgentGlobalMode();
+    if (global.readFailed) {
+      return NextResponse.json({ error: "No se pudo leer el apagado general de la IA" }, { status: 503 });
+    }
+    if (global.mode === "HUMAN") mode = "HUMAN";
+  }
 
   const supabase = getSupabaseServerClient();
   const { data, error } = await supabase

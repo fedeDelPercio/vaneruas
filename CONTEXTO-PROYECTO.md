@@ -118,6 +118,14 @@ que tienen que quedar coherentes:
 - **Interruptor general** (`/api/agent-mode`, menú lateral): pone el modo en masa, sin
   tocar tags. Al reactivar la IA respeta a quien tiene el tag. Por eso importa
   que lo tomado desde el panel tenga tag: sin él volvería a Valentina.
+  **Apagado general persistido**: además del UPDATE masivo, guarda
+  `agent_settings.auto_send.agent_global_mode` ("AI" | "HUMAN") por tenant. Con
+  "HUMAN" la IA calla en TODA conversación de WhatsApp (el worker, la entrega
+  automática, la cola `wa_outbox` y el webhook `ghl/mode` lo respetan; las
+  conversaciones nuevas nacen en HUMAN; `wa/mode` no deja devolver una sola
+  conversación a AI). Sin esto, el 27/11 las conversaciones nuevas nacían en AI
+  (default de la columna) y Valentina contestó 24 mensajes a 7 alumnas nuevas
+  después del apagado de las 15:10. Para encender de nuevo: el botón general.
 
 El worker lee el modo dos veces: antes de correr el agente y otra vez después
 de redactar. Si en el medio el equipo tomó la conversación, la respuesta se
